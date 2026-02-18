@@ -1,0 +1,8 @@
+{
+  "name": "Kondatetto - コンダテット",
+  "description": "家族の成長や大人のケア、その日の気分に合わせて最適な献立を提案するAI献立決めアプリです。",
+  "requestFramePermissions": [
+    "geolocation",
+    "camera"
+  ]
+}
