@@ -1,29 +1,13 @@
 import { GoogleGenAI, Type } from "@google/genai";
 import { AppMode, SurveyData, Recipe, FridgeAnalysisResponse, MissingIngredient } from "../types";
-import { SYSTEM_INSTRUCTION } from "../constants";
 
-// APIキーの取得優先順位を設定（ViteのVITE_プレフィックスを優先）
-const apiKey = (import.meta as any).env?.VITE_GEMINI_API_KEY || process.env.GEMINI_API_KEY || process.env.API_KEY || "";
+// Vite の標準的な方法で環境変数を取得
+const apiKey = import.meta.env.VITE_GEMINI_API_KEY || "";
 const ai = new GoogleGenAI({ apiKey });
 
 export const getRecipeSuggestions = async (mode: AppMode, survey: SurveyData, country?: string): Promise<Recipe[]> => {
   const model = 'gemini-3-flash-preview';
-  
-  const modeInstructions = {
-    [AppMode.FAMILY]: '家族全員が満足でき、タンパク質とカルシウムをバランスよく摂取できる献立',
-    [AppMode.CHILD_GROWTH]: '子供の成長に特化した、カルシウムと鉄分を豊富に含み、食べやすい味付けの献立',
-    [AppMode.ADULT_CARE]: '大人向けに最適化された、高タンパクで効率的な献立。一人分でも作りやすい内容',
-    [AppMode.WORLD_CUISINE]: country ? `${country}の伝統的または人気のある献立` : '世界各地の珍しい献立',
-    [AppMode.CHEAT_DAY]: ''
-  };
-
-  const prompt = `
-    以下の条件に基づいた料理の献立を3つ提案してください。必ず日本語で出力してください。
-    モード: ${modeInstructions[mode]}
-    人数: ${survey.peopleCount}人分
-    好み: ${survey.flavorStyle}
-    調理時間: ${survey.timeConstraint}
-  `;
+  const prompt = `献立を3つ日本語で提案してください。モード: ${mode}, 人数: ${survey.peopleCount}, 好み: ${survey.flavorStyle}`;
 
   try {
     const response = await ai.models.generateContent({
@@ -42,33 +26,23 @@ export const getRecipeSuggestions = async (mode: AppMode, survey: SurveyData, co
               steps: { type: Type.ARRAY, items: { type: Type.STRING } },
               prepTime: { type: Type.STRING },
               calories: { type: Type.STRING },
-              nutrients: {
-                type: Type.ARRAY,
-                items: {
-                  type: Type.OBJECT,
-                  properties: {
-                    label: { type: Type.STRING },
-                    value: { type: Type.STRING }
-                  }
-                }
-              }
+              nutrients: { type: Type.ARRAY, items: { type: Type.OBJECT, properties: { label: { type: Type.STRING }, value: { type: Type.STRING } } } }
             },
             required: ["name", "description", "ingredients", "steps", "prepTime", "nutrients"]
           }
         }
       }
     });
-
     return JSON.parse(response.text || '[]');
   } catch (error) {
-    console.error("Gemini Suggestion Error:", error);
+    console.error("Suggestion Error:", error);
     return [];
   }
 };
 
 export const analyzeFridge = async (base64Image: string): Promise<FridgeAnalysisResponse> => {
   const model = 'gemini-3-flash-preview';
-  const prompt = `この冷蔵庫の中身の画像を分析してください。主な食材のリストアップと、レシピを2つ提案してください。`;
+  const prompt = `冷蔵庫の画像を分析して食材リストとレシピを2つ提案してください。`;
 
   try {
     const response = await ai.models.generateContent({
@@ -103,57 +77,43 @@ export const analyzeFridge = async (base64Image: string): Promise<FridgeAnalysis
         }
       }
     });
-
     const parsed = JSON.parse(response.text || '{}');
-    return {
-      detectedIngredients: parsed.detectedIngredients || [],
-      suggestedRecipes: parsed.suggestedRecipes || []
-    };
+    return { detectedIngredients: parsed.detectedIngredients || [], suggestedRecipes: parsed.suggestedRecipes || [] };
   } catch (error) {
-    console.error("Fridge Analysis Error:", error);
+    console.error("Fridge Error:", error);
     return { detectedIngredients: [], suggestedRecipes: [] };
   }
 };
 
 export const generateShoppingList = async (recipeIngredients: string[], currentFridgeItems: string[]): Promise<MissingIngredient[]> => {
   const model = 'gemini-3-flash-preview';
-  const prompt = `レシピ材料: ${recipeIngredients.join(', ')} / 冷蔵庫内: ${currentFridgeItems.join(', ')}。足りないものを抽出してください。`;
-
   try {
     const response = await ai.models.generateContent({
       model,
-      contents: prompt,
-      config: {
-        responseMimeType: "application/json",
-        responseSchema: {
-          type: Type.ARRAY,
-          items: {
-            type: Type.OBJECT,
-            properties: { name: { type: Type.STRING }, amount: { type: Type.STRING } }
-          }
-        }
-      }
+      contents: `材料: ${recipeIngredients.join(', ')} / 在庫: ${currentFridgeItems.join(', ')}。不足分をリスト化してください。`,
+      config: { responseMimeType: "application/json" }
     });
-
     return JSON.parse(response.text || '[]');
   } catch (error) {
-    console.error("Shopping List Error:", error);
     return [];
   }
 };
 
 export const generateDishImage = async (recipeName: string, description: string): Promise<string> => {
-  const prompt = `A professional food photography shot of ${recipeName}. ${description}.`;
+  const prompt = `Food photography of ${recipeName}. ${description}.`;
   try {
     const response = await ai.models.generateContent({
-      model: 'gemini-2.5-flash-image', // プロンプトに従い指定
+      model: 'gemini-2.5-flash-image',
       contents: [{ text: prompt }],
     });
     const part = response.candidates[0].content.parts.find((p: any) => p.inlineData);
     return part ? `data:image/png;base64,${part.inlineData.data}` : "";
-  } catch (error) {
-    console.error("Image Gen Error:", error);
-    return "";
+  } catch (error: any) {
+    // 429 エラー（クォータ制限）への対応
+    if (error.message?.includes("429")) {
+      console.warn("画像生成の無料枠を超えました。少し時間を置いてください。");
+    }
+    throw error;
   }
 };
 
@@ -161,7 +121,7 @@ export const generateCookingTutorialVideo = async (recipeName: string, step: str
   try {
     let operation = await ai.models.generateVideos({
       model: 'veo-3.1-fast-generate-preview',
-      prompt: `Cooking tutorial: ${recipeName}, ${step}`,
+      prompt: `Cooking step: ${recipeName}, ${step}`,
     });
     while (!operation.done) {
       await new Promise(r => setTimeout(r, 10000));
@@ -169,7 +129,6 @@ export const generateCookingTutorialVideo = async (recipeName: string, step: str
     }
     return `${operation.response?.generatedVideos?.[0]?.video?.uri}&key=${apiKey}`;
   } catch (error) {
-    console.error("Video Gen Error:", error);
     throw error;
   }
 };
