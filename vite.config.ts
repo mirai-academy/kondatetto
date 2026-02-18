@@ -8,14 +8,11 @@ export default defineConfig(({ mode }) => {
       base: './', 
       plugins: [react()],
       define: {
-        // ビルド時に Secrets から渡されたキーを埋め込み
-        'process.env.GEMINI_API_KEY': JSON.stringify(env.VITE_GEMINI_API_KEY || env.GEMINI_API_KEY || process.env.GEMINI_API_KEY),
-        'process.env.API_KEY': JSON.stringify(env.VITE_GEMINI_API_KEY || env.GEMINI_API_KEY || process.env.GEMINI_API_KEY)
+        // VITE_ プリフィックスを付けて環境変数を定義
+        'import.meta.env.VITE_GEMINI_API_KEY': JSON.stringify(env.GEMINI_API_KEY || process.env.GEMINI_API_KEY)
       },
       resolve: {
-        alias: {
-          '@': path.resolve(__dirname, '.'),
-        }
+        alias: { '@': path.resolve(__dirname, '.') }
       }
     };
 });
